@@ -1,0 +1,1072 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>WebAR Science: Force & Motion</title>
+    
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;600;700&display=swap" rel="stylesheet">
+    
+    <!-- MediaPipe Hands -->
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/control_utils/control_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+
+    <!-- Tone.js for Audio Synthesis -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tone/14.8.49/Tone.js"></script>
+
+    <style>
+        body {
+            font-family: 'Prompt', sans-serif;
+            overflow: hidden;
+            background-color: #0f172a;
+            color: white;
+            user-select: none;
+            -webkit-user-select: none;
+        }
+
+        #video-element, #canvas-element {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            object-fit: cover;
+            z-index: 1;
+        }
+
+        .mirror {
+            transform: scaleX(-1);
+        }
+
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100vw;
+            height: 100vh;
+            z-index: 10;
+            pointer-events: none;
+        }
+
+        .pointer-events-auto {
+            pointer-events: auto;
+        }
+
+        /* ปรับ Glassmorphism เป็นโทนเข้ม เพื่อให้ตัวหนังสืออ่านออก 100% บนพื้นหลังกล้องสว่าง */
+        .glass {
+            background: rgba(15, 23, 42, 0.75); /* สีน้ำเงินเข้มโปร่งใส */
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.2);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.5);
+        }
+        
+        .glass-light {
+            background: rgba(255, 255, 255, 0.95);
+            backdrop-filter: blur(8px);
+            border: 2px solid rgba(255, 255, 255, 0.4);
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.4);
+        }
+
+        .text-outline {
+            text-shadow: 0px 2px 4px rgba(0,0,0,0.8);
+        }
+
+        #question-item {
+            position: absolute;
+            left: 50%;
+            top: 50%;
+            transform: translate(-50%, -50%);
+            transition: left 0.2s ease-out, top 0.2s ease-out, transform 0.4s ease-in-out; 
+            z-index: 40;
+        }
+
+        #question-item.selected {
+            transform: translate(-50%, -50%) scale(0.8);
+            opacity: 0.8;
+        }
+
+        #question-item.dragging {
+            transition: none !important;
+            transform: translate(-50%, -50%) scale(1.15);
+            box-shadow: 0 0 40px rgba(34, 211, 238, 0.6); /* เรืองแสงสีฟ้าเวลาลาก */
+            border-color: #22d3ee;
+            z-index: 50;
+        }
+
+        .zone-btn {
+            cursor: pointer;
+            transition: transform 0.2s, border-color 0.2s, box-shadow 0.2s;
+        }
+        .zone-btn:active {
+            transform: scale(0.95);
+        }
+        .zone-btn:hover {
+            box-shadow: 0 0 25px rgba(255, 255, 255, 0.3);
+        }
+
+        .item-image {
+            filter: drop-shadow(0 4px 8px rgba(0, 0, 0, 0.7)); /* เพิ่มเงาให้รูปชัดขึ้น */
+            pointer-events: none; 
+        }
+
+        @keyframes shake {
+            0%, 100% { transform: translate(-50%, -50%); }
+            25% { transform: translate(calc(-50% - 10px), -50%); }
+            75% { transform: translate(calc(-50% + 10px), -50%); }
+        }
+        .animate-shake {
+            animation: shake 0.4s ease-in-out;
+        }
+
+        @keyframes pop {
+            0% { transform: scale(0.8); opacity: 0; }
+            50% { transform: scale(1.1); opacity: 1; }
+            100% { transform: scale(1); opacity: 1; }
+        }
+        .animate-pop {
+            animation: pop 0.4s cubic-bezier(0.175, 0.885, 0.32, 1.275);
+        }
+        
+        @keyframes pulse-glow {
+            0%, 100% { box-shadow: 0 0 15px rgba(255,255,255,0.3); }
+            50% { box-shadow: 0 0 40px rgba(255,255,255,0.9); }
+        }
+        .hint-glow {
+            animation: pulse-glow 1.5s infinite;
+            border-color: rgba(255, 255, 255, 1) !important;
+            border-width: 6px;
+        }
+
+        .particle {
+            position: absolute;
+            border-radius: 50%;
+            pointer-events: none;
+            animation: particle-fade 1s forwards ease-out;
+            z-index: 20;
+        }
+        @keyframes particle-fade {
+            0% { opacity: 1; transform: scale(1) translate(0, 0); }
+            100% { opacity: 0; transform: scale(0) var(--target-transform); }
+        }
+        
+        @keyframes urgent-shake {
+            0%, 100% { transform: scale(1) rotate(0deg); text-shadow: 0 0 5px rgba(239, 68, 68, 0.8); }
+            25% { transform: scale(1.15) rotate(-5deg); text-shadow: 0 0 20px rgba(239, 68, 68, 1); }
+            75% { transform: scale(1.15) rotate(5deg); text-shadow: 0 0 20px rgba(239, 68, 68, 1); }
+        }
+        .animate-urgent {
+            animation: urgent-shake 0.5s infinite;
+            color: #ef4444 !important;
+        }
+    </style>
+</head>
+<body>
+
+    <video id="video-element" class="mirror" autoplay playsinline></video>
+    <canvas id="canvas-element" class="mirror"></canvas>
+
+    <div id="ui-layer" class="flex flex-col justify-between p-4 sm:p-6">
+        
+        <!-- Header: Stats -->
+        <header class="flex justify-between items-start w-full">
+            <div class="flex gap-2">
+                <div class="glass rounded-xl p-3 sm:p-4 min-w-[100px] sm:min-w-[120px] pointer-events-auto border-t-4 border-t-yellow-400">
+                    <p class="text-xs sm:text-sm text-gray-300 font-semibold">คะแนน</p>
+                    <div class="text-2xl sm:text-3xl font-bold text-yellow-400 text-outline" id="score-display">0</div>
+                    <div class="text-xs text-green-400 font-bold opacity-0 transition-opacity bg-green-900/50 px-2 py-1 rounded-md mt-1 inline-block" id="combo-display">Combo x1</div>
+                </div>
+                <button id="btn-audio" class="glass rounded-xl p-3 sm:p-4 flex items-center justify-center pointer-events-auto hover:bg-white/20 transition active:scale-95">
+                    <span id="audio-icon" class="text-xl sm:text-2xl drop-shadow-md">🔊</span>
+                </button>
+            </div>
+            
+            <!-- Level Info Box: Flex-1 to prevent text truncation -->
+            <div class="glass rounded-xl p-3 sm:p-4 text-center pointer-events-auto flex-1 mx-2 sm:mx-4 border-t-4 border-t-cyan-400">
+                <h1 class="text-base sm:text-2xl font-bold text-cyan-300 drop-shadow-lg text-outline" id="level-title">WebAR Science</h1>
+                <p class="text-xs sm:text-sm text-white mt-1 font-medium" id="level-desc">กำลังโหลดระบบวิเคราะห์ภาพ...</p>
+            </div>
+            
+            <div class="glass rounded-xl p-3 sm:p-4 min-w-[80px] sm:min-w-[100px] text-right pointer-events-auto border-t-4 border-t-red-400">
+                <p class="text-xs sm:text-sm text-gray-300 font-semibold">เวลาเหลือ</p>
+                <div class="text-2xl sm:text-3xl font-bold text-white text-outline" id="time-display">60</div>
+                <div class="text-[10px] sm:text-xs text-gray-400 mt-1" id="fps-display">FPS: --</div>
+            </div>
+        </header>
+
+        <main class="flex-1 relative flex items-center justify-between w-full max-w-6xl mx-auto mt-8 mb-8 pointer-events-auto">
+            
+            <!-- Left Zone Answer -->
+            <button id="zone-left" class="zone-btn hidden w-1/3 sm:w-1/4 h-64 glass rounded-3xl flex flex-col items-center justify-center border-4 border-transparent transition-all duration-300 relative overflow-hidden group">
+                <div class="absolute inset-0 opacity-40 pointer-events-none transition-opacity group-hover:opacity-60" id="zone-left-bg"></div>
+                <div class="mb-4 relative z-10 w-24 h-24 sm:w-32 sm:h-32 flex items-center justify-center bg-white/20 rounded-full p-4 backdrop-blur-sm shadow-inner">
+                    <img id="zone-left-img" src="" class="max-w-full max-h-full object-contain item-image" alt="Left Zone">
+                </div>
+                <!-- Text Pill for high contrast -->
+                <div class="bg-black/80 px-4 py-2 rounded-full relative z-10 border border-white/20 shadow-lg">
+                    <h2 class="text-base sm:text-xl font-bold text-center text-white" id="zone-left-name">Zone 1</h2>
+                </div>
+            </button>
+
+            <!-- Correct/Wrong Feedback Text -->
+            <div id="feedback-msg" class="absolute top-1/4 left-1/2 transform -translate-x-1/2 -translate-y-1/2 text-4xl sm:text-6xl font-black opacity-0 transition-opacity duration-300 z-50 text-center pointer-events-none text-outline drop-shadow-[0_0_15px_rgba(255,255,255,0.8)]">
+                +100
+            </div>
+
+            <!-- Right Zone Answer -->
+            <button id="zone-right" class="zone-btn hidden w-1/3 sm:w-1/4 h-64 glass rounded-3xl flex flex-col items-center justify-center border-4 border-transparent transition-all duration-300 relative overflow-hidden group">
+                <div class="absolute inset-0 opacity-40 pointer-events-none transition-opacity group-hover:opacity-60" id="zone-right-bg"></div>
+                <div class="mb-4 relative z-10 w-24 h-24 sm:w-32 sm:h-32 flex items-center justify-center bg-white/20 rounded-full p-4 backdrop-blur-sm shadow-inner">
+                    <img id="zone-right-img" src="" class="max-w-full max-h-full object-contain item-image" alt="Right Zone">
+                </div>
+                <!-- Text Pill for high contrast -->
+                <div class="bg-black/80 px-4 py-2 rounded-full relative z-10 border border-white/20 shadow-lg">
+                    <h2 class="text-base sm:text-xl font-bold text-center text-white" id="zone-right-name">Zone 2</h2>
+                </div>
+            </button>
+
+        </main>
+
+        <!-- Footer Instructions -->
+        <footer class="text-center pb-4 text-sm mx-auto w-full max-w-lg pointer-events-none">
+            <div class="bg-black/80 text-white border border-gray-600/50 p-3 rounded-full shadow-lg inline-block px-6">
+                💡 <span id="instruction-text" class="font-medium">จีบนิ้วชี้และนิ้วโป้งเพื่อจับลาก (AR) หรือใช้นิ้วแตะลาก</span>
+            </div>
+        </footer>
+    </div>
+
+    <!-- เปลี่ยนพื้นหลังให้สว่าง/ทึบขึ้น เพื่อให้รูปภาพและข้อความเด่นออกจากพื้นหลังกล้อง -->
+    <div id="question-item" class="hidden glass-light w-40 h-40 sm:w-48 sm:h-48 rounded-3xl flex flex-col items-center justify-center pointer-events-none">
+        <div class="w-24 h-24 sm:w-28 sm:h-28 flex items-center justify-center mb-2">
+            <img id="item-img" src="" class="max-w-full max-h-full object-contain item-image drop-shadow-xl" alt="Item">
+        </div>
+        <!-- ป้ายชื่อสีดำทึบ ตัวหนังสือขาวชัดเจน -->
+        <div class="bg-black text-white text-sm sm:text-base text-center font-bold px-3 py-1.5 rounded-lg w-11/12 shadow-md" id="item-name">Loading...</div>
+    </div>
+
+    <!-- Start Screen Modal -->
+    <div id="start-screen" class="absolute inset-0 z-50 flex items-center justify-center bg-slate-900/95 backdrop-blur-md pointer-events-auto transition-opacity duration-500">
+        <div class="glass p-8 rounded-[2rem] max-w-lg w-full mx-4 text-center animate-pop border-t-8 border-t-cyan-500 shadow-[0_0_50px_rgba(6,182,212,0.3)]">
+            <div class="text-6xl mb-4 drop-shadow-lg">🔬</div>
+            <h1 class="text-3xl sm:text-4xl font-black text-transparent bg-clip-text bg-gradient-to-r from-cyan-400 to-blue-400 mb-2">WebAR Science</h1>
+            <h2 class="text-xl text-gray-200 mb-6 font-semibold">Force & Motion Edition</h2>
+            
+            <div class="text-left bg-black/60 p-5 rounded-2xl mb-6 text-sm sm:text-base text-gray-200 border border-white/10 shadow-inner">
+                <p class="mb-3 text-cyan-300 font-bold text-lg border-b border-white/10 pb-2">เลเวลของภารกิจ:</p>
+                <div class="mb-4 space-y-2">
+                    <div class="bg-blue-900/40 p-2 rounded-lg border border-blue-500/30 flex items-center">
+                        <span class="text-blue-400 font-bold mr-2">Level 1:</span> <span class="text-white">แรงดึง vs แรงผลัก</span>
+                    </div>
+                    <div class="bg-purple-900/40 p-2 rounded-lg border border-purple-500/30 flex items-center">
+                        <span class="text-purple-400 font-bold mr-2">Level 2:</span> <span class="text-white">แรงเสียดทาน vs แรงโน้มถ่วง</span>
+                    </div>
+                    <div class="bg-green-900/40 p-2 rounded-lg border border-green-500/30 flex items-center">
+                        <span class="text-green-400 font-bold mr-2">Level 3:</span> <span class="text-white">ผลของแรงลัพธ์</span>
+                    </div>
+                </div>
+                
+                <p class="mb-2 text-cyan-300 font-bold text-lg border-b border-white/10 pb-2 mt-4">วิธีการเล่น:</p>
+                <ul class="list-disc pl-5 space-y-2 font-medium">
+                    <li><span class="text-white">AR Mode:</span> <strong>จีบนิ้วชี้และนิ้วโป้ง</strong> เพื่อจับลากสิ่งของ</li>
+                    <li><span class="text-white">Touch Mode:</span> สามารถ <strong>แตะค้างแล้วลาก</strong> ได้เลยบนมือถือ</li>
+                    <li class="text-yellow-400 font-bold">คุณมีเวลาเพียง 60 วินาที ต่อ 1 ด่าน!</li>
+                </ul>
+            </div>
+
+            <button id="btn-start" class="w-full py-4 rounded-xl bg-gradient-to-r from-cyan-500 to-blue-600 text-white font-bold text-xl hover:from-cyan-400 hover:to-blue-500 transform hover:-translate-y-1 transition-all shadow-lg shadow-cyan-500/40">
+                เริ่มการทดลอง 🚀
+            </button>
+            <p id="loading-status" class="mt-4 text-sm font-bold text-yellow-400 hidden animate-pulse">กำลังโหลด AI Model...</p>
+        </div>
+    </div>
+
+    <!-- Level Knowledge Summary Screen -->
+    <div id="level-summary-screen" class="absolute inset-0 z-[60] hidden flex items-center justify-center bg-slate-900/95 backdrop-blur-md pointer-events-auto">
+        <div class="glass p-6 sm:p-8 rounded-[2rem] max-w-xl w-full mx-4 text-center animate-pop border-t-8 border-t-blue-500 shadow-[0_0_50px_rgba(59,130,246,0.3)] overflow-y-auto max-h-[90vh]">
+            <h2 class="text-2xl sm:text-3xl font-black text-cyan-400 mb-2" id="lvl-sum-title">สรุปความรู้</h2>
+            <p class="text-gray-300 mb-6 font-medium bg-black/40 inline-block px-4 py-1 rounded-full" id="lvl-sum-subtitle">ผลลัพธ์การทดลอง</p>
+            
+            <div class="bg-black/60 p-6 rounded-2xl mb-6 text-left text-base sm:text-lg text-white border border-white/10 leading-relaxed shadow-inner" id="lvl-sum-desc">
+                <!-- เนื้อหาความรู้แทรกตรงนี้ -->
+            </div>
+
+            <button id="btn-next-level" class="w-full py-4 rounded-xl bg-gradient-to-r from-blue-500 to-indigo-600 text-white font-bold text-xl hover:from-blue-400 hover:to-indigo-500 transform hover:-translate-y-1 transition-all shadow-lg shadow-blue-500/40">
+                ลุยด่านต่อไป ➡️
+            </button>
+        </div>
+    </div>
+
+    <!-- Summary Screen Modal (End Game) -->
+    <div id="summary-screen" class="absolute inset-0 z-50 hidden flex items-center justify-center bg-slate-900/98 backdrop-blur-xl pointer-events-auto">
+        <div class="glass p-8 rounded-[2rem] max-w-lg w-full mx-4 text-center border-t-8 border-t-yellow-400 shadow-[0_0_60px_rgba(250,204,21,0.3)]">
+            <h1 class="text-4xl sm:text-5xl font-black text-yellow-400 mb-3 drop-shadow-lg text-outline">ภารกิจสำเร็จ! 🎉</h1>
+            <p class="text-gray-200 mb-8 font-medium text-lg">ผลการวิเคราะห์ทางวิทยาศาสตร์ของคุณ</p>
+            
+            <div class="flex justify-center space-x-3 mb-8" id="star-container">
+                <!-- Stars injected via JS -->
+            </div>
+
+            <div class="grid grid-cols-2 gap-4 mb-8">
+                <div class="bg-black/60 p-5 rounded-2xl border border-white/10 shadow-inner">
+                    <p class="text-sm font-semibold text-gray-400 mb-1">คะแนนรวม</p>
+                    <p class="text-4xl font-black text-cyan-300" id="final-score">0</p>
+                </div>
+                <div class="bg-black/60 p-5 rounded-2xl border border-white/10 shadow-inner">
+                    <p class="text-sm font-semibold text-gray-400 mb-1">เวลาที่ใช้รวม</p>
+                    <p class="text-4xl font-black text-white" id="final-time">00:00</p>
+                </div>
+            </div>
+
+            <button id="btn-restart" class="w-full py-4 rounded-xl bg-gradient-to-r from-green-500 to-emerald-600 text-white font-bold text-xl hover:from-green-400 hover:to-emerald-500 transform hover:-translate-y-1 transition-all shadow-lg shadow-green-500/40">
+                เล่นอีกครั้ง 🔄
+            </button>
+        </div>
+    </div>
+
+    <script>
+        // ข้อมูลเกมพร้อมรูปภาพตามลิงก์ที่ระบุล่าสุด
+        const gameLevels = [
+            {
+                level: 1,
+                title: "แรงดึง vs แรงผลัก",
+                description: "จับคู่ภาพเหตุการณ์ให้ตรงกับประเภทของแรง",
+                knowledge: "💡 <b>แรง (Force)</b> คือสิ่งที่กระทำต่อวัตถุแล้วทำให้วัตถุเปลี่ยนแปลงสภาพการเคลื่อนที่<br><br><span class='text-blue-400'>• แรงดึง (Pull):</span> การออกแรงกระทำต่อวัตถุแล้ววัตถุเคลื่อนที่<b>เข้าหา</b>ตัวเรา เช่น ชักเย่อ, ดึงประตูตู้<br><br><span class='text-red-400'>• แรงผลัก (Push):</span> การออกแรงกระทำต่อวัตถุแล้ววัตถุเคลื่อนที่<b>ออกจาก</b>ตัวเรา เช่น เตะลูกบอล, เข็นรถเข็น",
+                zones: [
+                    { id: "pull", name: "แรงดึง", color: "rgba(59, 130, 246, 0.8)", bgClass: "bg-blue-600", imgUrl: "https://lh3.googleusercontent.com/d/1QtvRfBfPiPnVFcXljhSftft8FcoCXBeA" },
+                    { id: "push", name: "แรงผลัก", color: "rgba(239, 68, 68, 0.8)", bgClass: "bg-red-600", imgUrl: "https://lh3.googleusercontent.com/d/1fTgEFpQQ8Ox3NINJXeTAU8JGIdquTw9N" }
+                ],
+                items: [
+                    { id: "i1", name: "เตะฟุตบอล", type: "push", imgUrl: "https://lh3.googleusercontent.com/d/1IinnZntD65cCiy_2ZSRnegLCGJlTKJg2" },
+                    { id: "i2", name: "ชักเย่อ", type: "pull", imgUrl: "https://lh3.googleusercontent.com/d/1UVzTmQIYPV3I4YIrywojiUQv2oUUAPX5" },
+                    { id: "i3", name: "เข็นรถเข็น", type: "push", imgUrl: "https://lh3.googleusercontent.com/d/1mBbplNnsBHm5RzJ8RkLUYDwjJZ2QIco8" },
+                    { id: "i4", name: "เปิดประตู", type: "pull", imgUrl: "https://lh3.googleusercontent.com/d/1jSTqbdjT37W_C19IuC0Rx6BDM27HuxVG" }
+                ]
+            },
+            {
+                level: 2,
+                title: "แรงเสียดทาน vs แรงโน้มถ่วง",
+                description: "แยกแยะประเภทของแรงที่กระทำต่อวัตถุ",
+                knowledge: "💡 หลักการวิทยาศาสตร์:<br><br><span class='text-yellow-400'>• แรงเสียดทาน (Friction):</span> แรงที่เกิดขึ้นระหว่างผิวสัมผัสของวัตถุ ทิศทางตรงข้ามกับการเคลื่อนที่เสมอ ทำให้วัตถุช้าลง<br><br><span class='text-purple-400'>• แรงโน้มถ่วง (Gravity):</span> แรงดึงดูดของโลกที่กระทำต่อมวลของวัตถุ ทำให้วัตถุตกลงสู่พื้นโลกเสมอ",
+                zones: [
+                    { id: "friction", name: "แรงเสียดทาน", color: "rgba(234, 179, 8, 0.8)", bgClass: "bg-yellow-600", imgUrl: "https://lh3.googleusercontent.com/d/172-5GXZu_xOZmKSXTYAw-taKbxPFgNbX" },
+                    { id: "gravity", name: "แรงโน้มถ่วง", color: "rgba(168, 85, 247, 0.8)", bgClass: "bg-purple-600", imgUrl: "https://lh3.googleusercontent.com/d/14W60kuJo-gvu_UXpWqhOWnI0g588yIrv" }
+                ],
+                items: [
+                    { id: "i5", name: "แอปเปิ้ลตก", type: "gravity", imgUrl: "https://lh3.googleusercontent.com/d/1zyxGhUWG7pbbzb1_0grB54jRSktKm0NH" },
+                    { id: "i6", name: "เบรกรถจักรยาน", type: "friction", imgUrl: "https://lh3.googleusercontent.com/d/1_1MFgp28Ro_NWnrOEwHPkNqMIrMGEjtR" },
+                    { id: "i7", name: "ดอกไม้ร่วงหล่น", type: "gravity", imgUrl: "https://lh3.googleusercontent.com/d/1k3_bxpExzVDklN3DGip65S_-5c0EB5eO" },
+                    { id: "i8", name: "รองเท้าสตั๊ดบนหญ้า", type: "friction", imgUrl: "https://lh3.googleusercontent.com/d/1lbSLq31yOXYNW3gi8csv6xQ3OCxwAlHl" }
+                ]
+            },
+            {
+                level: 3,
+                title: "ผลของแรงลัพธ์",
+                description: "วัตถุจะเคลื่อนที่ไปทางใด?",
+                knowledge: "💡 <b>แรงลัพธ์ (Net Force)</b> คือผลรวมของแรงหลายแรงที่กระทำต่อวัตถุ<br><br>• หากแรงกระทำทิศทางตรงกันข้าม ให้นำมาลบกัน<br>• วัตถุจะเคลื่อนที่ไปตามทิศของ <b class='text-cyan-400'>แรงที่มีค่ามากกว่า</b><br>• ถ้าดึงหรือผลักเท่าๆ กัน (แรงลัพธ์ = 0) วัตถุจะไม่ขยับ",
+                zones: [
+                    { id: "left", name: "ไปทางซ้าย", color: "rgba(34, 197, 94, 0.8)", bgClass: "bg-green-600", imgUrl: "https://lh3.googleusercontent.com/d/1Z1CJ3TPsOM_PH0xsm3PO5wYJVQaYH2cX" },
+                    { id: "right", name: "ไปทางขวา", color: "rgba(249, 115, 22, 0.8)", bgClass: "bg-orange-600", imgUrl: "https://lh3.googleusercontent.com/d/1LafP3TtfF5-5BEraSX9StYTTQFQjmULU" }
+                ],
+                items: [
+                    { id: "i9", name: "ซ้าย 50N, ขวา 20N", type: "left", imgUrl: "https://lh3.googleusercontent.com/d/196GZLlzOzhEjdCVm5zy2-NXQr-XXBLqV" },
+                    { id: "i10", name: "ซ้าย 10N, ขวา 30N", type: "right", imgUrl: "https://lh3.googleusercontent.com/d/15PqqvSn-VnEquLYSBClsUwIEiF5UvaDw" },
+                    { id: "i11", name: "ซ้าย 100N, ขวา 50N", type: "left", imgUrl: "https://lh3.googleusercontent.com/d/1BA-ddAmhTbbYXT9GI-s522L2q4-gF9y8" },
+                    { id: "i12", name: "ซ้าย 40N, ขวา 80N", type: "right", imgUrl: "https://lh3.googleusercontent.com/d/1YIe_XQFeP8m5zfkjIWeyODIjacssq0a0" }
+                ]
+            }
+        ];
+
+        let currentLevelIndex = 0;
+        let currentItems = [];
+        let currentItem = null;
+        let isProcessingAnswer = false;
+        
+        let score = 0;
+        let combo = 0;
+        let maxCombo = 0;
+        let totalItemsPlayed = 0;
+        let correctAnswers = 0;
+        let wrongAttempts = 0;
+        
+        let timeLeft = 60; // 60 วิ ต่อด่าน
+        let totalTimeElapsed = 0;
+        let timerInterval = null;
+        
+        let isGameRunning = false;
+        let isLevelPlaying = false; 
+        
+        const cursor = { x: window.innerWidth / 2, y: window.innerHeight / 2 };
+        let isGrabbing = false;
+        let wasGrabbing = false;
+        let isDraggingItem = false;
+        
+        let lastHandTime = 0;
+        let lastFrameTime = 0;
+        let frameCount = 0;
+
+        let isAudioInitialized = false;
+        let isMuted = false;
+        let bgmSynth, correctSynth, wrongSynth, grabSynth, winSynth, tickSynth, bgmLoop;
+        let lastGrabSoundTime = 0;
+
+        async function initAudio() {
+            if (isAudioInitialized) return;
+            try {
+                await Tone.start();
+                Tone.Destination.volume.value = -5;
+
+                bgmSynth = new Tone.PolySynth(Tone.Synth, {
+                    oscillator: { type: "sine" },
+                    envelope: { attack: 1, decay: 0.5, sustain: 0.8, release: 2 }
+                }).toDestination();
+                bgmSynth.volume.value = -20;
+
+                const chords = [
+                    ["C4", "E4", "G4"], ["A3", "C4", "E4"], 
+                    ["F3", "A3", "C4"], ["G3", "B3", "D4"]
+                ];
+                let chordIndex = 0;
+                bgmLoop = new Tone.Loop((time) => {
+                    bgmSynth.triggerAttackRelease(chords[chordIndex % chords.length], "2n", time);
+                    chordIndex++;
+                }, "1m");
+                Tone.Transport.bpm.value = 80;
+                Tone.Transport.start();
+                bgmLoop.start(0);
+
+                correctSynth = new Tone.Synth({ 
+                    oscillator: { type: "triangle" }, 
+                    envelope: { attack: 0.05, decay: 0.2, sustain: 0.1, release: 0.5 } 
+                }).toDestination();
+                
+                wrongSynth = new Tone.Synth({ 
+                    oscillator: { type: "sawtooth" }, 
+                    envelope: { attack: 0.01, decay: 0.3, sustain: 0, release: 0.2 } 
+                }).toDestination();
+                wrongSynth.volume.value = -10;
+
+                grabSynth = new Tone.MembraneSynth().toDestination();
+                grabSynth.volume.value = -15;
+
+                winSynth = new Tone.PolySynth(Tone.Synth).toDestination();
+                
+                tickSynth = new Tone.Synth({
+                    oscillator: { type: "square" },
+                    envelope: { attack: 0.02, decay: 0.1, sustain: 0, release: 0.1 }
+                }).toDestination();
+                tickSynth.volume.value = -15;
+
+                isAudioInitialized = true;
+            } catch (err) {
+                console.warn("Audio Context init failed", err);
+            }
+        }
+
+        function playGrabSound() {
+            if (!isAudioInitialized || isMuted) return;
+            try {
+                const now = Tone.now();
+                if (now - lastGrabSoundTime > 0.1) {
+                    lastGrabSoundTime = now;
+                    grabSynth.triggerAttackRelease("C3", "32n", now);
+                }
+            } catch (e) { console.warn(e); }
+        }
+
+        function playCorrectSound() {
+            if (!isAudioInitialized || isMuted) return;
+            try {
+                const now = Tone.now();
+                correctSynth.triggerAttackRelease("C5", "8n", now);
+                correctSynth.triggerAttackRelease("E5", "8n", now + 0.15);
+                correctSynth.triggerAttackRelease("G5", "4n", now + 0.3);
+            } catch (e) {}
+        }
+
+        function playWrongSound() {
+            if (!isAudioInitialized || isMuted) return;
+            try {
+                const now = Tone.now();
+                wrongSynth.triggerAttackRelease("C3", "4n", now);
+                wrongSynth.frequency.rampTo("C2", 0.3, now);
+            } catch (e) {}
+        }
+
+        function playWinSound() {
+            if (!isAudioInitialized || isMuted) return;
+            try { winSynth.triggerAttackRelease(["C4", "E4", "G4", "C5"], "1n", Tone.now()); } 
+            catch (e) {}
+        }
+
+        function playTickSound() {
+            if (!isAudioInitialized || isMuted) return;
+            try { 
+                tickSynth.triggerAttackRelease("C6", "32n", Tone.now()); 
+            } catch (e) {}
+        }
+
+        function toggleMute() {
+            isMuted = !isMuted;
+            Tone.Destination.mute = isMuted;
+            document.getElementById('audio-icon').innerText = isMuted ? "🔇" : "🔊";
+        }
+
+        const videoElement = document.getElementById('video-element');
+        const canvasElement = document.getElementById('canvas-element');
+        const canvasCtx = canvasElement.getContext('2d');
+        
+        const uiScore = document.getElementById('score-display');
+        const uiCombo = document.getElementById('combo-display');
+        const uiTime = document.getElementById('time-display');
+        const uiLevelTitle = document.getElementById('level-title');
+        const uiLevelDesc = document.getElementById('level-desc');
+        const uiFps = document.getElementById('fps-display');
+        
+        const zoneLeft = document.getElementById('zone-left');
+        const zoneRight = document.getElementById('zone-right');
+        const questionItem = document.getElementById('question-item');
+        const feedbackMsg = document.getElementById('feedback-msg');
+        
+        const startScreen = document.getElementById('start-screen');
+        const summaryScreen = document.getElementById('summary-screen');
+        const levelSummaryScreen = document.getElementById('level-summary-screen');
+        
+        const btnStart = document.getElementById('btn-start');
+        const btnRestart = document.getElementById('btn-restart');
+        const btnAudio = document.getElementById('btn-audio');
+        const btnNextLevel = document.getElementById('btn-next-level');
+        const loadingStatus = document.getElementById('loading-status');
+
+        let hands = null;
+        let camera = null;
+
+        window.addEventListener('DOMContentLoaded', () => {
+            resizeCanvas();
+            initAR();
+            
+            // Mouse & Touch events 
+            window.addEventListener('mousedown', onPointerDown);
+            window.addEventListener('mousemove', onPointerMove, {passive: false});
+            window.addEventListener('mouseup', onPointerUp);
+            
+            window.addEventListener('touchstart', onPointerDown, {passive: false});
+            window.addEventListener('touchmove', onPointerMove, {passive: false});
+            window.addEventListener('touchend', onPointerUp);
+            
+            btnStart.addEventListener('click', startGame);
+            btnRestart.addEventListener('click', resetGame);
+            btnAudio.addEventListener('click', toggleMute);
+            btnNextLevel.addEventListener('click', handleNextLevelFlow);
+            
+            requestAnimationFrame(drawLoop);
+        });
+
+        window.addEventListener('resize', resizeCanvas);
+        function resizeCanvas() {
+            canvasElement.width = window.innerWidth;
+            canvasElement.height = window.innerHeight;
+        }
+
+        function onPointerDown(e) {
+            if (!isGameRunning || !isLevelPlaying || isProcessingAnswer || !currentItem) return;
+            if (Date.now() - lastHandTime < 1000) return; // หากใช้กล้องอยู่ ให้เพิกเฉยเมาส์
+            
+            updateMousePos(e);
+            isGrabbing = true;
+            checkGrabStart();
+        }
+
+        function onPointerMove(e) {
+            if (!isGameRunning || !isLevelPlaying) return;
+            if (Date.now() - lastHandTime < 1000) return;
+            
+            if (isDraggingItem && (e.type === 'touchmove' || e.type === 'mousemove')) {
+                if(e.cancelable) e.preventDefault(); // กันจอเลื่อนตอนลากบนมือถือ
+            }
+            updateMousePos(e);
+        }
+
+        function onPointerUp(e) {
+            if (!isGameRunning || !isLevelPlaying || Date.now() - lastHandTime < 1000) return;
+            isGrabbing = false;
+        }
+
+        function updateMousePos(e) {
+            let clientX = e.clientX;
+            let clientY = e.clientY;
+            if (e.touches && e.touches.length > 0) {
+                clientX = e.touches[0].clientX;
+                clientY = e.touches[0].clientY;
+            } else if (e.changedTouches && e.changedTouches.length > 0) {
+                clientX = e.changedTouches[0].clientX;
+                clientY = e.changedTouches[0].clientY;
+            }
+            
+            if (clientX !== undefined && clientY !== undefined) {
+                cursor.x = clientX;
+                cursor.y = clientY;
+            }
+        }
+
+        async function initAR() {
+            try {
+                loadingStatus.classList.remove('hidden');
+                
+                hands = new Hands({locateFile: (file) => {
+                    return `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`;
+                }});
+                
+                hands.setOptions({
+                    maxNumHands: 1,
+                    modelComplexity: 1,
+                    minDetectionConfidence: 0.7,
+                    minTrackingConfidence: 0.7
+                });
+                
+                hands.onResults(onResults);
+                
+                camera = new Camera(videoElement, {
+                    onFrame: async () => {
+                        if(isGameRunning) await hands.send({image: videoElement});
+                    },
+                    width: 1280,
+                    height: 720,
+                    facingMode: 'user'
+                });
+                
+                await camera.start();
+                loadingStatus.innerText = "กล้องพร้อมใช้งาน!";
+                setTimeout(() => loadingStatus.classList.add('hidden'), 1500);
+            } catch (error) {
+                console.error("Camera Error:", error);
+                loadingStatus.innerText = "ไม่สามารถเปิดกล้องได้ ใช้โหมดเมาส์/สัมผัสแทน";
+                loadingStatus.classList.remove('text-yellow-400');
+                loadingStatus.classList.add('text-red-400');
+                videoElement.style.display = 'none'; 
+            }
+        }
+
+        function onResults(results) {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                lastHandTime = Date.now();
+                if(!isLevelPlaying) return; 
+
+                const landmarks = results.multiHandLandmarks[0];
+                
+                // Draw skeleton (ไม่มีเคอร์เซอร์วงกลมแล้ว)
+                drawConnectors(canvasCtx, landmarks, HAND_CONNECTIONS, {color: 'rgba(0, 255, 255, 0.4)', lineWidth: 3});
+                
+                // Track Index Finger Tip (Landmark 8) เป็นพิกัดเคอร์เซอร์หลัก
+                const indexTip = landmarks[8];
+                const thumbTip = landmarks[4];
+                
+                const targetX = (1 - indexTip.x) * canvasElement.width;
+                const targetY = indexTip.y * canvasElement.height;
+                
+                // เลื่อนพิกัดตามปลายนิ้วชี้ทันที (ไม่หน่วง)
+                cursor.x = targetX;
+                cursor.y = targetY;
+
+                // Pinch detection (จีบนิ้วชี้+โป้ง เพื่อลาก)
+                const dx = indexTip.x - thumbTip.x;
+                const dy = indexTip.y - thumbTip.y;
+                const dz = indexTip.z - thumbTip.z;
+                const dist = Math.sqrt(dx*dx + dy*dy + dz*dz);
+                
+                isGrabbing = dist < 0.07;
+            } else {
+                // ปล่อยให้เมาส์ทำงาน ถ้ากล้องไม่เจอมือเกิน 1 วิ
+                if (Date.now() - lastHandTime < 1000) {
+                    isGrabbing = false;
+                }
+            }
+        }
+
+        function processDragLogic() {
+            if (!currentItem || isProcessingAnswer || !isLevelPlaying) return;
+
+            if (isGrabbing && !wasGrabbing) {
+                checkGrabStart();
+            }
+
+            if (isDraggingItem) {
+                // อัปเดตตำแหน่งไอเทมให้ตรงกับเคอร์เซอร์ตลอดเวลา
+                questionItem.style.left = `${cursor.x}px`;
+                questionItem.style.top = `${cursor.y}px`;
+            }
+
+            if (!isGrabbing && wasGrabbing && isDraggingItem) {
+                checkDrop();
+            }
+
+            wasGrabbing = isGrabbing;
+        }
+
+        function checkGrabStart() {
+            const rect = questionItem.getBoundingClientRect();
+            const padding = 50; // Hitbox ใหญ่ขึ้น
+            if (cursor.x >= rect.left - padding && cursor.x <= rect.right + padding &&
+                cursor.y >= rect.top - padding && cursor.y <= rect.bottom + padding) {
+                isDraggingItem = true;
+                questionItem.classList.add('dragging');
+                playGrabSound();
+            }
+        }
+
+        function checkDrop() {
+            isDraggingItem = false;
+            questionItem.classList.remove('dragging');
+            
+            const zLeftRect = zoneLeft.getBoundingClientRect();
+            const zRightRect = zoneRight.getBoundingClientRect();
+            
+            if (isInside(cursor.x, cursor.y, zLeftRect)) {
+                submitAnswer('left');
+            } else if (isInside(cursor.x, cursor.y, zRightRect)) {
+                submitAnswer('right');
+            } else {
+                snapItemToCenter(); 
+            }
+        }
+
+        function isInside(x, y, rect) {
+            return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+        }
+
+        async function startGame() {
+            await initAudio();
+            
+            startScreen.classList.add('opacity-0');
+            setTimeout(() => {
+                startScreen.classList.add('hidden');
+                isGameRunning = true;
+                currentLevelIndex = 0;
+                score = 0;
+                combo = 0;
+                maxCombo = 0;
+                correctAnswers = 0;
+                totalItemsPlayed = 0;
+                totalTimeElapsed = 0;
+                
+                updateScore(0);
+                
+                timerInterval = setInterval(() => {
+                    if(!isLevelPlaying) return; 
+
+                    totalTimeElapsed++;
+                    timeLeft--;
+                    
+                    if (timeLeft < 0) timeLeft = 0;
+                    uiTime.innerText = String(timeLeft);
+                    
+                    // เปลี่ยนสีเวลาเมื่อใกล้หมด
+                    if(timeLeft <= 10) {
+                        uiTime.classList.remove('text-white');
+                        uiTime.classList.add('text-red-400');
+                        
+                        // นับถอยหลัง 10 วินาทีสุดท้าย: สั่นและมีเสียงเตือน
+                        if (timeLeft <= 10 && timeLeft > 0) {
+                            uiTime.classList.add('animate-urgent');
+                            playTickSound();
+                        }
+                    } else {
+                        uiTime.classList.add('text-white');
+                        uiTime.classList.remove('text-red-400');
+                        uiTime.classList.remove('animate-urgent');
+                    }
+
+                    if (timeLeft <= 0) {
+                        showLevelSummary(false); // จบเพราะหมดเวลา
+                    }
+                }, 1000);
+
+                loadLevel(currentLevelIndex);
+            }, 500);
+        }
+
+        function loadLevel(index) {
+            const levelData = gameLevels[index];
+            uiLevelTitle.innerText = `Level ${levelData.level}: ${levelData.title}`;
+            uiLevelDesc.innerText = levelData.description;
+
+            setupZone(zoneLeft, 'zone-left', levelData.zones[0]);
+            setupZone(zoneRight, 'zone-right', levelData.zones[1]);
+
+            currentItems = [...levelData.items].sort(() => Math.random() - 0.5);
+            
+            zoneLeft.classList.remove('hidden');
+            zoneRight.classList.remove('hidden');
+            zoneLeft.classList.add('animate-pop');
+            zoneRight.classList.add('animate-pop');
+
+            timeLeft = 60; // 60s per level
+            uiTime.innerText = "60";
+            
+            uiTime.classList.remove('text-red-400');
+            uiTime.classList.remove('animate-urgent');
+            uiTime.classList.add('text-white');
+            isLevelPlaying = true;
+            
+            setTimeout(() => nextItem(), 500);
+        }
+
+        function setupZone(el, prefix, data) {
+            document.getElementById(`${prefix}-img`).src = data.imgUrl;
+            document.getElementById(`${prefix}-name`).innerText = data.name;
+            const bgEl = document.getElementById(`${prefix}-bg`);
+            bgEl.className = `absolute inset-0 opacity-40 transition-opacity group-hover:opacity-60 pointer-events-none ${data.bgClass}`;
+            el.style.borderColor = data.color;
+        }
+
+        function nextItem() {
+            if (currentItems.length === 0) {
+                showLevelSummary(true); // จบเพราะตอบครบ
+                return;
+            }
+
+            currentItem = currentItems.pop();
+            totalItemsPlayed++;
+            wrongAttempts = 0;
+            isProcessingAnswer = false;
+            removeHints();
+
+            document.getElementById('item-img').src = currentItem.imgUrl;
+            document.getElementById('item-name').innerText = currentItem.name;
+            
+            questionItem.classList.remove('hidden');
+            snapItemToCenter();
+            questionItem.classList.add('animate-pop');
+            setTimeout(() => questionItem.classList.remove('animate-pop'), 400);
+        }
+
+        function snapItemToCenter() {
+            questionItem.style.left = `50%`;
+            questionItem.style.top = `50%`;
+            questionItem.classList.remove('selected');
+            questionItem.classList.remove('dragging');
+        }
+
+        function showLevelSummary(isAllClear) {
+            isLevelPlaying = false; 
+            questionItem.classList.add('hidden'); 
+            
+            uiTime.classList.remove('animate-urgent');
+            
+            const levelData = gameLevels[currentLevelIndex];
+            
+            document.getElementById('lvl-sum-title').innerText = `ความรู้: ${levelData.title}`;
+            document.getElementById('lvl-sum-subtitle').innerText = isAllClear ? "เก่งมาก! ตอบครบทุกข้อแล้ว" : "หมดเวลาแล้ว! (Time's Up)";
+            document.getElementById('lvl-sum-desc').innerHTML = levelData.knowledge;
+            
+            if(isAllClear) playWinSound(); 
+            
+            levelSummaryScreen.classList.remove('hidden');
+        }
+
+        function handleNextLevelFlow() {
+            levelSummaryScreen.classList.add('hidden');
+            currentLevelIndex++;
+            
+            if (currentLevelIndex >= gameLevels.length) {
+                endGame();
+            } else {
+                loadLevel(currentLevelIndex);
+            }
+        }
+
+        function submitAnswer(side) {
+            if(!currentItem || isProcessingAnswer || !isLevelPlaying) return;
+            isProcessingAnswer = true;
+
+            const targetZoneId = side === 'left' ? gameLevels[currentLevelIndex].zones[0].id : gameLevels[currentLevelIndex].zones[1].id;
+            const zoneRect = side === 'left' ? zoneLeft.getBoundingClientRect() : zoneRight.getBoundingClientRect();
+            
+            questionItem.classList.add('selected');
+            questionItem.style.left = `${zoneRect.left + zoneRect.width/2}px`;
+            questionItem.style.top = `${zoneRect.top + zoneRect.height/2}px`;
+
+            const checkTargetItem = currentItem;
+            currentItem = null; 
+
+            setTimeout(() => {
+                if (targetZoneId === checkTargetItem.type) {
+                    handleCorrectAnswer(zoneRect.left + zoneRect.width/2, zoneRect.top + zoneRect.height/2);
+                } else {
+                    handleWrongAnswer(checkTargetItem);
+                }
+            }, 300);
+        }
+
+        function handleCorrectAnswer(x, y) {
+            correctAnswers++;
+            combo++;
+            if (combo > maxCombo) maxCombo = combo;
+            
+            const points = 100 * (1 + (combo * 0.1));
+            updateScore(points);
+            
+            playCorrectSound();
+            showFeedback(`+${Math.floor(points)}`, '#4ade80'); // bright green
+            createParticles(x, y, '#4ade80');
+            
+            questionItem.classList.add('hidden');
+            setTimeout(() => nextItem(), 600);
+        }
+
+        function handleWrongAnswer(returnedItem) {
+            combo = 0;
+            wrongAttempts++;
+            updateScore(-20);
+            
+            playWrongSound();
+            uiCombo.style.opacity = '0';
+            showFeedback("Try Again!", '#f87171'); // bright red
+            
+            questionItem.classList.add('animate-shake');
+            setTimeout(() => questionItem.classList.remove('animate-shake'), 400);
+            
+            snapItemToCenter();
+            
+            if (wrongAttempts >= 2) showHint(returnedItem);
+            
+            setTimeout(() => { 
+                currentItem = returnedItem; 
+                isProcessingAnswer = false; 
+            }, 400);
+        }
+
+        function updateScore(points) {
+            score += Math.floor(points);
+            if (score < 0) score = 0;
+            uiScore.innerText = score;
+            uiScore.classList.add('animate-pop');
+            setTimeout(() => uiScore.classList.remove('animate-pop'), 300);
+
+            if (combo >= 2) {
+                uiCombo.innerText = `Combo x${combo}!`;
+                uiCombo.style.opacity = '1';
+                uiCombo.classList.add('animate-shake');
+                setTimeout(() => uiCombo.classList.remove('animate-shake'), 300);
+            } else {
+                uiCombo.style.opacity = '0';
+            }
+        }
+
+        function showFeedback(text, color) {
+            feedbackMsg.innerText = text;
+            feedbackMsg.style.color = color;
+            feedbackMsg.style.opacity = '1';
+            feedbackMsg.style.transform = 'translate(-50%, -100%) scale(1.2)';
+            
+            setTimeout(() => {
+                feedbackMsg.style.opacity = '0';
+                feedbackMsg.style.transform = 'translate(-50%, -50%) scale(1)';
+            }, 800);
+        }
+
+        function showHint(item) {
+            const levelData = gameLevels[currentLevelIndex];
+            if (levelData.zones[0].id === item.type) {
+                zoneLeft.classList.add('hint-glow');
+            } else {
+                zoneRight.classList.add('hint-glow');
+            }
+        }
+
+        function removeHints() {
+            zoneLeft.classList.remove('hint-glow');
+            zoneRight.classList.remove('hint-glow');
+        }
+
+        function createParticles(x, y, color) {
+            for (let i = 0; i < 25; i++) {
+                const p = document.createElement('div');
+                p.className = 'particle';
+                p.style.backgroundColor = color;
+                p.style.boxShadow = `0 0 10px ${color}`;
+                
+                const size = Math.random() * 8 + 6;
+                p.style.width = `${size}px`;
+                p.style.height = `${size}px`;
+                p.style.left = `${x}px`;
+                p.style.top = `${y}px`;
+                
+                const angle = Math.random() * 2 * Math.PI;
+                const dist = Math.random() * 120 + 60;
+                const tx = Math.cos(angle) * dist;
+                const ty = Math.sin(angle) * dist;
+                
+                p.style.setProperty('--target-transform', `translate(${tx}px, ${ty}px)`);
+                
+                document.body.appendChild(p);
+                setTimeout(() => p.remove(), 1000);
+            }
+        }
+
+        function drawLoop(timestamp) {
+            canvasCtx.clearRect(0, 0, canvasElement.width, canvasElement.height);
+
+            if (timestamp - lastFrameTime >= 1000) {
+                uiFps.innerText = `FPS: ${frameCount}`;
+                frameCount = 0;
+                lastFrameTime = timestamp;
+            }
+            frameCount++;
+
+            if (isGameRunning) {
+                processDragLogic();
+            }
+
+            requestAnimationFrame(drawLoop);
+        }
+
+        function endGame() {
+            isGameRunning = false;
+            isLevelPlaying = false;
+            clearInterval(timerInterval);
+            
+            if (bgmLoop) bgmLoop.stop();
+            setTimeout(playWinSound, 500);
+            
+            zoneLeft.classList.add('hidden');
+            zoneRight.classList.add('hidden');
+            questionItem.classList.add('hidden');
+            
+            document.getElementById('final-score').innerText = score;
+            
+            const m = String(Math.floor(totalTimeElapsed / 60)).padStart(2, '0');
+            const s = String(totalTimeElapsed % 60).padStart(2, '0');
+            document.getElementById('final-time').innerText = `${m}:${s}`;
+            
+            const accuracy = totalItemsPlayed > 0 ? (correctAnswers / totalItemsPlayed) : 0;
+            let stars = 1;
+            if (accuracy >= 0.7) stars = 2;
+            if (accuracy >= 0.9) stars = 3;
+            if (score > 3000) stars = 3;
+
+            const starContainer = document.getElementById('star-container');
+            starContainer.innerHTML = '';
+            for (let i = 0; i < 3; i++) {
+                const star = document.createElement('div');
+                star.className = `text-5xl ${i < stars ? 'text-yellow-400 animate-pop drop-shadow-[0_0_15px_rgba(250,204,21,0.8)]' : 'text-gray-700/50'} text-outline`;
+                star.style.animationDelay = `${i * 200}ms`;
+                star.innerText = '★';
+                starContainer.appendChild(star);
+            }
+            
+            summaryScreen.classList.remove('hidden');
+        }
+
+        function resetGame() {
+            summaryScreen.classList.add('hidden');
+            startScreen.classList.remove('hidden');
+            startScreen.classList.remove('opacity-0');
+        }
+
+    </script>
+</body>
+</html>
